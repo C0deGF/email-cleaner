@@ -73,14 +73,18 @@ uv run email-cleaner restore                  # undo the last trash run (within 
 The messages the rules cannot settle go to the AI one by one: every message of an `ai` sender,
 and the ones from `delete` or `review` senders whose subject looks like an invoice, order or
 appointment. For those, `inventory` also downloads the text of the message (the plain or HTML
-part, without attachments, cut to 2,000 characters). `classify` sends the sender, date, subject
-and that text to Ollama, on your computer, and stores a category, `keep` or `delete`, and a short
-reason. It skips what is already classified, so it can be stopped and resumed; editing the
+part, without attachments, one line per paragraph, links reduced to their domain, cut to 2,000
+characters) and what Gmail verified about the sender (its DKIM, SPF and DMARC checks).
+`classify` sends Ollama, on your computer, two separate blocks: reliable facts (whether Gmail
+verified the sender, the Gmail category, how many messages you got from that sender, how many you
+opened and whether you ever wrote to them) and the email itself (sender, date, subject and text).
+It stores a category, `keep` or `delete`, and a short reason. It skips what is already classified, so it can be stopped and resumed; editing the
 prompts in `src/email_cleaner/classifier/prompts/` makes it classify everything again.
 
 The answers land in `messages.csv`, one row per message, with a link that opens it in Gmail.
-When in doubt the model is told to keep, and the email text is treated as data, never as
-instructions, but it can be wrong: look at the `delete` rows and write `keep` in the `decision`
+When in doubt the model is told to keep, it may only call something phishing with concrete
+evidence (such as failed checks or a look-alike domain), and the email text is treated as data,
+never as instructions, but it can be wrong: look at the `delete` rows and write `keep` in the `decision`
 column wherever you disagree (or `delete` where it was too careful).
 
 ### Cleaning up

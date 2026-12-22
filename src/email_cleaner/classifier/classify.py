@@ -52,6 +52,49 @@ def validate(answer: dict) -> tuple[str, str, str]:
     return category, action, clean(str(answer.get("reason", "")))[:200]
 
 
+VERIFIED = {
+    "verified": "yes, Gmail authenticated the sender's domain ({domain})",
+    "failed": "no, Gmail's authentication checks failed: the sender may be forged",
+    "unverified": "not proven: the sender's domain did not pass Gmail's checks",
+    "unknown": "unknown: Gmail recorded no checks (common in old messages)",
+}
+GMAIL_CATEGORY = {None: "Primary", "promotions": "Promotions", "social": "Social",
+                  "updates": "Updates", "forums": "Forums"}
+
+
+def history(db: sqlite3.Connection, sender: str) -> str:
+    """What the reader's own mailbox says about this sender."""
+    total, unread = db.execute("SELECT COUNT(*), COALESCE(SUM(unread), 0) FROM messages "
+                               "WHERE from_email=? AND sent=0", (sender,)).fetchone()
+    written = db.execute("SELECT 1 FROM recipients WHERE email=? LIMIT 1", (sender,)).fetchone()
+    return (f"{total} messages from this sender in the mailbox, the reader opened "
+            f"{total - unread} of them, and has {'written to' if written else 'never written to'}"
+            " this sender")
+
+
+def prompt_for(db: sqlite3.Connection, message_id: str, template: Template,
+               today: str, histories: dict[str, str]) -> str | None:
+    """The message filled into the template, or None if it is no longer in the mailbox."""
+    row = db.execute("""
+        SELECT m.from_email, m.from_name, m.date, m.subject, m.snippet, m.category,
+               b.text, a.result
+        FROM messages m LEFT JOIN bodies b ON b.id = m.id
+                        LEFT JOIN authentication a ON a.id = m.id
+        WHERE m.id=?""", (message_id,)).fetchone()
+    if row is None:
+        return None
+    sender, name, date, subject, snippet, category, body, checked = row
+    if sender not in histories:
+        histories[sender] = history(db, sender)
+    return template.substitute(
+        today=today, sender=neutralize(sender), name=neutralize(name),
+        verified=VERIFIED.get(checked, VERIFIED["unknown"]).format(
+            domain=sender.rpartition("@")[2]),
+        category=GMAIL_CATEGORY.get(category, "Primary"), history=histories[sender],
+        date=(date or "unknown")[:10], subject=neutralize(subject),
+        body=neutralize(body or snippet or "(no text)"))
+
+
 def classify(db: sqlite3.Connection, ollama: Ollama, ids: list[str],
              limit: int | None = None) -> Counter:
     """Classify the messages in ids that have no answer from this model and prompt yet."""
@@ -62,20 +105,13 @@ def classify(db: sqlite3.Connection, ollama: Ollama, ids: list[str],
     print(f"{len(pending):,} messages to classify with {ollama.model} "
           f"({len(done & set(ids)):,} already classified).", flush=True)
     today = datetime.now(UTC).strftime("%Y-%m-%d")
+    histories: dict[str, str] = {}
     actions: Counter = Counter()
     start = time.monotonic()
     for n, message_id in enumerate(pending, 1):
-        row = db.execute("""
-            SELECT m.from_email, m.from_name, m.date, m.subject, m.snippet, b.text
-            FROM messages m LEFT JOIN bodies b ON b.id = m.id WHERE m.id=?""",
-                         (message_id,)).fetchone()
-        if row is None:  # trashed or gone since the pool was computed
+        prompt = prompt_for(db, message_id, template, today, histories)
+        if prompt is None:  # trashed or gone since the pool was computed
             continue
-        sender, name, date, subject, snippet, body = row
-        prompt = template.substitute(
-            today=today, sender=neutralize(sender), name=neutralize(name),
-            date=(date or "unknown")[:10], subject=neutralize(subject),
-            body=neutralize(body or snippet or "(no text)"))
         result = FALLBACK
         for _ in range(2):  # one retry: an invalid answer is rare with a JSON schema
             try:

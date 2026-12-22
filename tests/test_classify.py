@@ -62,6 +62,26 @@ def test_asks_ollama_the_way_claude_md_says(classified):
     assert "<email>" in user["content"] and user["content"].rstrip().endswith("</email>")
 
 
+def prompt_of(chats, sender):
+    return next(c["messages"][1]["content"] for c in chats
+                if f"Sender address: {sender}" in c["messages"][1]["content"])
+
+
+def test_reliable_facts_go_before_the_email(classified):
+    power = prompt_of(classified.chats, "alerts@power.example")
+    facts, email = power.split("<email>")
+    assert "Verified by Gmail: yes, Gmail authenticated the sender's domain (power.example)" \
+        in facts
+    assert "Gmail category: Primary" in facts
+    assert "History: 120 messages from this sender in the mailbox, the reader opened 120" in facts
+    assert "never written to this sender" in facts
+    assert "Factura de luz" in email
+    hostile = prompt_of(classified.chats, "=evil@hostile.example")
+    assert "Verified by Gmail: no, Gmail's authentication checks failed" in hostile
+    store = prompt_of(classified.chats, "news@store.example")
+    assert "Verified by Gmail: unknown" in store and "Gmail category: Promotions" in store
+
+
 def test_resumes_and_skips_what_is_done(gmail, ollama, run):
     run("inventory")
     run("classify", "--limit", "10")
