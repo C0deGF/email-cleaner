@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 
 from ..database import get_meta, set_meta
 from ..errors import UserError
-from ..gmail.client import Gmail
-from ..gmail.messages import FIELDS, HEADERS, to_row
+from ..gmail.client import COST_GET_FULL, Gmail
+from ..gmail.messages import BODY_FIELDS, FIELDS, HEADERS, body_text, to_row
 
 BATCH = 500
 CATEGORIES = {"promotions": "CATEGORY_PROMOTIONS", "social": "CATEGORY_SOCIAL",
@@ -32,7 +32,7 @@ def download(db: sqlite3.Connection, gmail: Gmail, limit: int | None) -> None:
     local = {i for (i,) in db.execute("SELECT id FROM messages")}
     # Whatever is no longer in Gmail is removed from the local copy (only from the local copy).
     gone = local - set(remote)
-    for table in ("messages", "recipients"):
+    for table in ("messages", "recipients", "bodies"):
         db.executemany(f"DELETE FROM {table} WHERE id=?", ((i,) for i in gone))
     local -= gone
 
@@ -84,3 +84,24 @@ def download(db: sqlite3.Connection, gmail: Gmail, limit: int | None) -> None:
     if stored < len(remote):
         print("PARTIAL inventory: older sent messages are missing, so some of your contacts may "
               "be unprotected. Only make decisions with the full inventory.")
+
+
+def download_bodies(db: sqlite3.Connection, gmail: Gmail, ids: list[str]) -> None:
+    """Fetch the text of the messages the AI will read, once each. Resumable too."""
+    have = {i for (i,) in db.execute("SELECT id FROM bodies")}
+    pending = [i for i in ids if i not in have]
+    if not pending:
+        return
+    print(f"Reading the text of {len(pending):,} messages for the AI...", flush=True)
+    start = time.monotonic()
+    for i in range(0, len(pending), BATCH):
+        batch = pending[i:i + BATCH]
+        db.executemany("INSERT OR REPLACE INTO bodies VALUES (?,?)", (
+            (m["id"], body_text(m)) for m in gmail.get_messages(
+                batch, COST_GET_FULL, format="full", fields=BODY_FIELDS)))
+        db.commit()
+        done = i + len(batch)
+        remaining = (time.monotonic() - start) / done * (len(pending) - done)
+        print(f"\r  {done:,}/{len(pending):,}  ~{remaining / 60:.0f} min left   ",
+              end="", flush=True)
+    print()

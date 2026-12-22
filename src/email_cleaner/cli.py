@@ -15,8 +15,9 @@ from .cleanup import trash
 from .errors import UserError
 from .gmail import auth
 from .gmail.client import Gmail
+from .inventory.decisions import ai_pool
 from .inventory.report import write_report
-from .inventory.sync import download
+from .inventory.sync import download, download_bodies
 
 
 def prepare_data_dir(path: Path) -> Path:
@@ -109,6 +110,7 @@ def run(arguments: Sequence[str] | None = None) -> None:
             gmail = connect(a.client or folder / "client_secret.json", [auth.READONLY])
             try:
                 download(db, gmail, a.limit)
+                download_bodies(db, gmail, ai_pool(db, folder / "senders.csv", preferences))
             finally:
                 gmail.close()
         write_report(db, folder / "senders.csv", preferences)
