@@ -1,4 +1,6 @@
 """Turns Gmail API messages into rows. Everything that comes in here is untrusted content."""
+import base64
+import binascii
 import email.header
 import email.utils
 import html
@@ -6,6 +8,7 @@ import json
 import re
 import unicodedata
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 
 # If the subject matches, the sender is not deleted in bulk: its messages go one by one
 # to the AI. Spanish and English keywords, because the mailbox mixes both.
@@ -21,6 +24,10 @@ SENSITIVE_SUBJECT = re.compile(
 HEADERS = ["From", "To", "Cc", "Subject", "List-Unsubscribe", "List-Id", "Precedence"]
 # Only what to_row reads, to keep responses small.
 FIELDS = "id,threadId,labelIds,snippet,sizeEstimate,internalDate,payload/headers"
+# The body for the AI: the MIME tree with the text parts (format=full).
+BODY_FIELDS = "id,payload"
+# Enough for the model to tell what a message is about, and it fits num_ctx comfortably.
+BODY_LIMIT = 2000
 
 MessageRow = tuple
 RecipientRow = tuple[str, str]
@@ -94,3 +101,73 @@ def to_row(message: dict) -> tuple[MessageRow, list[RecipientRow]]:
            json.dumps(labels, ensure_ascii=False), int(sent))
     recipients = {a for _, a in addresses(headers.get("to", []) + headers.get("cc", []))}
     return row, [(message["id"], a) for a in recipients] if sent else []
+
+
+class _HTMLText(HTMLParser):
+    """Visible text of an HTML body: no tags, scripts, styles or head."""
+
+    HIDDEN = {"script", "style", "head", "title", "noscript"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self.hidden = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.HIDDEN:
+            self.hidden += 1
+        self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in self.HIDDEN and self.hidden:
+            self.hidden -= 1
+        self.parts.append(" ")
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def _part_text(part: dict) -> str:
+    data = part.get("body", {}).get("data")
+    if not data:
+        return ""
+    try:
+        raw = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+    except (binascii.Error, ValueError):
+        return ""
+    content_type = next((str(h.get("value", "")) for h in part.get("headers", [])
+                         if str(h.get("name", "")).lower() == "content-type"), "")
+    charset = re.search(r'charset="?([\w.:-]+)', content_type, re.I)
+    try:
+        return raw.decode(charset.group(1) if charset else "utf-8", "replace")
+    except LookupError:
+        return raw.decode("utf-8", "replace")
+
+
+def _text_parts(part: dict, found: dict[str, list[str]]) -> None:
+    """Collect text/plain and text/html parts, depth first, skipping attachments."""
+    mime = str(part.get("mimeType", "")).lower()
+    if part.get("filename"):
+        return
+    if mime in ("text/plain", "text/html"):
+        found[mime].append(_part_text(part))
+    for child in part.get("parts", []) or []:
+        _text_parts(child, found)
+
+
+def body_text(message: dict, limit: int = BODY_LIMIT) -> str:
+    """Readable text of a format=full message, cleaned and cut to limit characters.
+
+    Prefers the plain-text version; falls back to the HTML one without tags.
+    Links become [link]: they are long, say little, and could carry tracking tokens.
+    """
+    found: dict[str, list[str]] = {"text/plain": [], "text/html": []}
+    _text_parts(message.get("payload", {}), found)
+    text = " ".join(t for t in found["text/plain"] if t.strip())
+    if not text:
+        parser = _HTMLText()
+        for chunk in found["text/html"]:
+            parser.feed(chunk)
+        text = "".join(parser.parts)
+    text = re.sub(r"https?://\S+|www\.\S+", "[link]", html.unescape(text))
+    return clean(text)[:limit]

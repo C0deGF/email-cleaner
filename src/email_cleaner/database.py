@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS messages (
     unread INTEGER DEFAULT 0, starred INTEGER DEFAULT 0, category TEXT);
 CREATE TABLE IF NOT EXISTS recipients (id TEXT, email TEXT, PRIMARY KEY (id, email));
 CREATE INDEX IF NOT EXISTS ix_sender ON messages (from_email);
+CREATE TABLE IF NOT EXISTS bodies (id TEXT PRIMARY KEY, text TEXT);
 CREATE TABLE IF NOT EXISTS trash_log (
     id TEXT PRIMARY KEY, run TEXT, from_email TEXT, subject TEXT, date TEXT,
     restored INTEGER DEFAULT 0);
