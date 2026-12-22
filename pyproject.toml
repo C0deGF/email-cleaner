@@ -1,0 +1,37 @@
+[project]
+name = "email-cleaner"
+dynamic = ["version"]
+description = "Clean up Gmail on your own computer, with a local AI model"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.29.0",
+]
+
+[project.scripts]
+email-cleaner = "email_cleaner.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/email_cleaner/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/email_cleaner"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]

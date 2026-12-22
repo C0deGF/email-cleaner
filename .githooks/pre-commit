@@ -1,0 +1,16 @@
+#!/bin/sh
+# main only changes through pull requests: commit on feature/* or fix/* branches.
+branch=$(git symbolic-ref --short HEAD 2>/dev/null)
+case "$branch" in
+  main)
+    echo "Do not commit to main. Create a branch first:" >&2
+    echo "  git switch -c feature/<name>   or   git switch -c fix/<name>" >&2
+    exit 1 ;;
+  feature/*|fix/*|"")
+    # An empty name is a detached HEAD, e.g. in the middle of a rebase.
+    exit 0 ;;
+  *)
+    echo "Branch names must start with feature/ or fix/ (current: $branch)." >&2
+    echo "Rename it with: git branch -m feature/<name>" >&2
+    exit 1 ;;
+esac
