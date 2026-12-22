@@ -58,7 +58,11 @@ model through Ollama, and moves what is approved to the Trash.
 ## Git
 - Never commit or push to `main`. Work on a `feature/<name>` or `fix/<name>` branch created
   from an up-to-date `main`, push it and open a pull request (`gh pr create`). The hooks in
-  `.githooks/` enforce this locally (`git config core.hooksPath .githooks` once per clone).
+  `.githooks/` enforce this locally (`git config core.hooksPath .githooks` once per clone), and
+  the GitHub ruleset "Protect main" enforces it on the server: PR required, no force pushes,
+  no deletion.
+- The repo is public. Commit as `207593095+C0deGF@users.noreply.github.com` (set in this repo's
+  git config), never a personal address, and never put personal data in commits or PRs.
 - Do not add `Co-Authored-By` or "Generated with Claude Code" to commits or PRs.
 - Conventional commits, in English (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
   PR titles follow the same format.
