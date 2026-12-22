@@ -95,7 +95,7 @@ def execute(db: sqlite3.Connection, gmail: Gmail, messages: list[Message]) -> st
         db.commit()
         gmail.post("messages/batchModify", COST_BATCH_MODIFY,
                    {"ids": [m.id for m in batch], "addLabelIds": ["TRASH"]})
-        for table in ("messages", "bodies"):
+        for table in ("messages", "bodies", "authentication"):
             db.executemany(f"DELETE FROM {table} WHERE id=?", ((m.id,) for m in batch))
         db.commit()
         print(f"\r  {i + len(batch):,}/{len(messages):,} moved to the Trash", end="", flush=True)

@@ -56,9 +56,17 @@ INVOICE_HTML = ("<html><head><style>p {color: red}</style></head><body><p>Factur
                 " 42,10 €</p><script>steal()</script></body></html>")
 
 
+PASS = ("mx.google.com; dkim=pass header.i=@power.example header.s=k1; spf=pass "
+        "smtp.mailfrom=bills@power.example; dmarc=pass (p=REJECT) header.from=power.example")
+FAIL = "mx.google.com; dkim=fail header.d=evil.example; spf=softfail; dmarc=fail"
+# A sender cannot remove Gmail's header, but can add a fake one under it.
+FORGED = "mx.google.com; dkim=pass header.d=hostile.example; dmarc=pass"
+
+
 def full_message(n):
-    """The same message as format=full: the MIME tree with the bodies."""
+    """The same message as format=full: the MIME tree with the bodies and its headers."""
     kind = n % 10
+    headers = []
     if kind < 5:
         payload = {"mimeType": "multipart/alternative", "parts": [
             part("text/plain", "Big sale today! https://store.example/track?u=1"),
@@ -68,10 +76,15 @@ def full_message(n):
             part("text/html", INVOICE_HTML, "windows-1252"),
             {"mimeType": "application/pdf", "filename": "invoice.pdf",
              "body": {"attachmentId": "att1", "size": 50000}}]}
+        headers = [("From", "Power <alerts@power.example>"), ("Authentication-Results", PASS)]
     elif kind == 9:
         payload = part("text/plain", INJECTION)
+        headers = [("From", "=cmd|calc <=evil@hostile.example>"),
+                   ("Authentication-Results", FAIL), ("Authentication-Results", FORGED)]
     else:
         payload = part("text/plain", "Hello there")
+    payload["headers"] = payload.get("headers", []) + [
+        {"name": k, "value": v} for k, v in headers]
     return {"id": f"{n:016x}", "payload": payload}
 
 

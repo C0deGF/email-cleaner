@@ -31,6 +31,9 @@ model through Ollama, and moves what is approved to the Trash.
 - `src/email_cleaner/classifier/` — stage 2: `ollama.py` (client), `classify.py` (resumable,
   keyed by model + prompt hash), `review.py` (messages.csv). `classify` never touches Gmail.
 - Unclear AI answers default to `keep`; keep that bias in prompts and code.
+- The prompt has two blocks: reliable facts we compute (Gmail verification, category, history)
+  and the untrusted `<email>`. Never move sender-written text into the facts block.
+- Changing `body_text` output requires bumping `BODY_FORMAT` in `gmail/messages.py`.
 - `src/email_cleaner/database.py` — SQLite schema shared by every stage.
 - `tests/fake_gmail.py`, `tests/fake_ollama.py` — fakes (httpx.MockTransport) for the tests.
 

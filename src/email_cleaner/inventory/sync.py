@@ -7,7 +7,15 @@ from datetime import UTC, datetime
 from ..database import get_meta, set_meta
 from ..errors import UserError
 from ..gmail.client import COST_GET_FULL, Gmail
-from ..gmail.messages import BODY_FIELDS, FIELDS, HEADERS, body_text, to_row
+from ..gmail.messages import (
+    BODY_FIELDS,
+    BODY_FORMAT,
+    FIELDS,
+    HEADERS,
+    body_text,
+    to_row,
+    verification,
+)
 
 BATCH = 500
 CATEGORIES = {"promotions": "CATEGORY_PROMOTIONS", "social": "CATEGORY_SOCIAL",
@@ -32,7 +40,7 @@ def download(db: sqlite3.Connection, gmail: Gmail, limit: int | None) -> None:
     local = {i for (i,) in db.execute("SELECT id FROM messages")}
     # Whatever is no longer in Gmail is removed from the local copy (only from the local copy).
     gone = local - set(remote)
-    for table in ("messages", "recipients", "bodies"):
+    for table in ("messages", "recipients", "bodies", "authentication"):
         db.executemany(f"DELETE FROM {table} WHERE id=?", ((i,) for i in gone))
     local -= gone
 
@@ -87,7 +95,13 @@ def download(db: sqlite3.Connection, gmail: Gmail, limit: int | None) -> None:
 
 
 def download_bodies(db: sqlite3.Connection, gmail: Gmail, ids: list[str]) -> None:
-    """Fetch the text of the messages the AI will read, once each. Resumable too."""
+    """Fetch the text of the messages the AI will read, and what Gmail verified about
+    their sender, once each. Resumable too."""
+    if get_meta(db, "body_format") != str(BODY_FORMAT):
+        # The texts were extracted differently: get them again.
+        db.execute("DELETE FROM bodies")
+        set_meta(db, body_format=str(BODY_FORMAT))
+        db.commit()
     have = {i for (i,) in db.execute("SELECT id FROM bodies")}
     pending = [i for i in ids if i not in have]
     if not pending:
@@ -96,9 +110,10 @@ def download_bodies(db: sqlite3.Connection, gmail: Gmail, ids: list[str]) -> Non
     start = time.monotonic()
     for i in range(0, len(pending), BATCH):
         batch = pending[i:i + BATCH]
-        db.executemany("INSERT OR REPLACE INTO bodies VALUES (?,?)", (
-            (m["id"], body_text(m)) for m in gmail.get_messages(
-                batch, COST_GET_FULL, format="full", fields=BODY_FIELDS)))
+        for m in gmail.get_messages(batch, COST_GET_FULL, format="full", fields=BODY_FIELDS):
+            db.execute("INSERT OR REPLACE INTO bodies VALUES (?,?)", (m["id"], body_text(m)))
+            db.execute("INSERT OR REPLACE INTO authentication VALUES (?,?)",
+                       (m["id"], verification(m)))
         db.commit()
         done = i + len(batch)
         remaining = (time.monotonic() - start) / done * (len(pending) - done)
