@@ -2,8 +2,8 @@
 
 ## What it does
 Cleans up a Gmail mailbox locally: reads headers through the Gmail API (OAuth, read-only),
-suggests what to do with each sender, and will classify doubtful messages with a local model
-through Ollama.
+suggests what to do with each sender, classifies the doubtful messages one by one with a local
+model through Ollama, and moves what is approved to the Trash.
 
 ## Commands
 - Install: `uv sync`
@@ -26,10 +26,13 @@ through Ollama.
   messages.list 5, batchModify 50 (see the quota page linked in `client.py`). Every call must go
   through `Gmail.get` with its cost: the shared rate limiter aims at 5,400 and slows down by
   itself if Google still rejects calls. A full first inventory takes ~4 min per 1,000 messages.
-- `src/email_cleaner/inventory/` — stage 1: header download and per-sender report.
-- `src/email_cleaner/classifier/` — stage 2 (not started): Ollama classification.
+- `src/email_cleaner/inventory/` — stage 1: header download (plus the text of the messages
+  the AI reads), per-sender report, and `decisions.py` (final decisions and the AI pool).
+- `src/email_cleaner/classifier/` — stage 2: `ollama.py` (client), `classify.py` (resumable,
+  keyed by model + prompt hash), `review.py` (messages.csv). `classify` never touches Gmail.
+- Unclear AI answers default to `keep`; keep that bias in prompts and code.
 - `src/email_cleaner/database.py` — SQLite schema shared by every stage.
-- `tests/fake_gmail.py` — fake Gmail API (httpx.MockTransport) used by the tests.
+- `tests/fake_gmail.py`, `tests/fake_ollama.py` — fakes (httpx.MockTransport) for the tests.
 
 ## Ollama
 - Model: `qwen3.5:9b` (fits 100% on the RTX 3070 8 GB with `num_ctx` 4096; ~2.7 s per message).
@@ -48,13 +51,18 @@ through Ollama.
 - Diagnostics (retries, warnings, debug info) go through `logging`, never `print`.
   `print` is only for the CLI's output to the user (progress, summary tables, final results).
 - `senders.csv` targets Spanish-locale Excel: `;` delimiter, decimal comma, UTF-8 with BOM.
-- Mail content is untrusted: clean it (see `gmail/headers.py`) before storing or showing it.
+- Mail content is untrusted: clean it (see `gmail/messages.py`) before storing or showing it,
+  and neutralize it before putting it in a prompt (see `classifier/classify.py`).
 - Never add real emails as test cases or fixtures.
 
 ## Git
 - Never commit or push to `main`. Work on a `feature/<name>` or `fix/<name>` branch created
   from an up-to-date `main`, push it and open a pull request (`gh pr create`). The hooks in
-  `.githooks/` enforce this locally (`git config core.hooksPath .githooks` once per clone).
+  `.githooks/` enforce this locally (`git config core.hooksPath .githooks` once per clone), and
+  the GitHub ruleset "Protect main" enforces it on the server: PR required, no force pushes,
+  no deletion.
+- The repo is public. Commit as `207593095+C0deGF@users.noreply.github.com` (set in this repo's
+  git config), never a personal address, and never put personal data in commits or PRs.
 - Do not add `Co-Authored-By` or "Generated with Claude Code" to commits or PRs.
 - Conventional commits, in English (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
   PR titles follow the same format.

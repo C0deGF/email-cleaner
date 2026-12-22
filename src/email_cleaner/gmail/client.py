@@ -18,7 +18,7 @@ WORKERS = 4
 # https://developers.google.com/workspace/gmail/api/reference/quota
 # Aim at 90 %: Google's minute window does not line up exactly with ours.
 UNITS_PER_MINUTE = 5_400
-COST_PROFILE, COST_LIST, COST_GET, COST_BATCH_MODIFY = 1, 5, 20, 50
+COST_PROFILE, COST_LIST, COST_GET, COST_GET_FULL, COST_BATCH_MODIFY = 1, 5, 20, 60, 50
 RETRIES = 8
 RETRYABLE = {429, 500, 502, 503, 504}
 RATE_LIMITS = {"rateLimitExceeded", "userRateLimitExceeded"}
@@ -169,12 +169,12 @@ class Gmail:
             if not token:
                 return ids
 
-    def get_messages(self, ids: Iterable[str], **params: object) -> Iterator[dict]:
+    def get_messages(self, ids: Iterable[str], cost: float = COST_GET,
+                     **params: object) -> Iterator[dict]:
         """Fetch messages in parallel. Skips the ones deleted in the meantime."""
         pool = ThreadPoolExecutor(WORKERS)
         try:
-            for message in pool.map(lambda i: self.get(f"messages/{i}", COST_GET, **params),
-                                    ids):
+            for message in pool.map(lambda i: self.get(f"messages/{i}", cost, **params), ids):
                 if message is not None:
                     yield message
         except BaseException:

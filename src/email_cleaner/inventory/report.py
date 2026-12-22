@@ -67,8 +67,21 @@ def cell(value: object) -> object:
     return value
 
 
-def previous_decisions(path: Path) -> dict[str, str]:
-    """Keep whatever you already wrote in the 'decision' column."""
+def write_csv(path: Path, columns: list[str], rows: list[list]) -> None:
+    """Write for Spanish-locale Excel (";" and a BOM), replacing the old file in one step."""
+    temporary = path.with_suffix(".tmp")
+    with open(temporary, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(columns)
+        w.writerows([cell(v) for v in row] for row in rows)
+    try:
+        os.replace(temporary, path)
+    except PermissionError:
+        raise UserError(f"Close {path.name} in Excel and run: email-cleaner report") from None
+
+
+def previous_decisions(path: Path, key: str = "sender") -> dict[str, str]:
+    """Keep whatever you already wrote in the 'decision' column, by the key column."""
     if not path.exists():
         return {}
     raw = path.read_bytes()
@@ -81,8 +94,8 @@ def previous_decisions(path: Path) -> dict[str, str]:
         return {}
     delimiter = max(";,\t", key=lines[0].count)
     reader = csv.DictReader(lines, delimiter=delimiter)
-    return {f["sender"].lstrip("'"): f["decision"].strip()
-            for f in reader if f.get("sender") and (f.get("decision") or "").strip()}
+    return {f[key].lstrip("'"): f["decision"].strip()
+            for f in reader if f.get(key) and (f.get("decision") or "").strip()}
 
 
 def write_report(db: sqlite3.Connection, path: Path, settings: Settings) -> None:
@@ -123,15 +136,7 @@ def write_report(db: sqlite3.Connection, path: Path, settings: Settings) -> None
             suggestion, reason, " | ".join(examples.get(r["sender"], [])),
             previous.get(r["sender"], "")])
 
-    temporary = path.with_suffix(".tmp")
-    with open(temporary, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.writer(f, delimiter=";")
-        w.writerow(COLUMNS)
-        w.writerows([cell(v) for v in row] for row in rows)
-    try:
-        os.replace(temporary, path)
-    except PermissionError:
-        raise UserError(f"Close {path.name} in Excel and run: email-cleaner report") from None
+    write_csv(path, COLUMNS, rows)
 
     total = sum(s[1] for s in by_suggestion.values())
     print(f"\n{total:,} messages received from {len(rows):,} senders\n")

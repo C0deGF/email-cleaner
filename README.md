@@ -6,12 +6,12 @@ model run on your own computer.
 ## Status
 
 - [x] **Inventory:** reads the headers and suggests what to do with each sender
-- [ ] **Classification:** a local model (Ollama) labels the doubtful messages
+- [x] **Classification:** a local model (Ollama) labels the doubtful messages one by one
 - [x] **Review:** approve or override the suggestions in the `decision` column of the CSV
 - [x] **Execution:** move what was approved to the Trash, with a log to undo it
 
-`inventory` and `report` **only read**: they sign in with the `gmail.readonly` permission, so
-Google itself blocks any change. Only `trash` and `restore` ask for `gmail.modify`, which can move
+`inventory` **only reads**: it signs in with the `gmail.readonly` permission, so Google itself
+blocks any change. `report` and `classify` do not connect to Gmail at all. Only `trash` and `restore` ask for `gmail.modify`, which can move
 messages to the Trash but cannot delete them permanently.
 
 ## Installation
@@ -23,7 +23,8 @@ itself.
 uv sync
 ```
 
-The classification stage (not built yet) will need [Ollama](https://ollama.com) with this model:
+The classification needs [Ollama](https://ollama.com) running, with this model (about 7 GB; it
+fits entirely in an 8 GB GPU):
 
 ```
 ollama pull qwen3.5:9b
@@ -59,19 +60,37 @@ you to sign in on every run that connects. Revoke access whenever you want at
 ```
 uv run email-cleaner inventory --limit 2000   # try it with the most recent messages
 uv run email-cleaner inventory                # full mailbox; can be stopped and resumed
-uv run email-cleaner report                   # rebuild the CSV without connecting
+uv run email-cleaner report                   # rebuild the CSVs without connecting
+uv run email-cleaner classify --limit 20      # try the AI on a few doubtful messages
+uv run email-cleaner classify                 # classify all of them; can be stopped and resumed
 uv run email-cleaner trash --dry-run          # show what would go to the Trash
 uv run email-cleaner trash                    # move it, after typing "trash" to confirm
 uv run email-cleaner restore                  # undo the last trash run (within 30 days)
 ```
 
+### Classification
+
+The messages the rules cannot settle go to the AI one by one: every message of an `ai` sender,
+and the ones from `delete` or `review` senders whose subject looks like an invoice, order or
+appointment. For those, `inventory` also downloads the text of the message (the plain or HTML
+part, without attachments, cut to 2,000 characters). `classify` sends the sender, date, subject
+and that text to Ollama, on your computer, and stores a category, `keep` or `delete`, and a short
+reason. It skips what is already classified, so it can be stopped and resumed; editing the
+prompts in `src/email_cleaner/classifier/prompts/` makes it classify everything again.
+
+The answers land in `messages.csv`, one row per message, with a link that opens it in Gmail.
+When in doubt the model is told to keep, and the email text is treated as data, never as
+instructions, but it can be wrong: look at the `delete` rows and write `keep` in the `decision`
+column wherever you disagree (or `delete` where it was too careful).
+
 ### Cleaning up
 
-`trash` takes each sender's final decision: what you wrote in the `decision` column of
-`senders.csv` (`delete`, `review`, `ai` or `keep`), otherwise the suggestion. It moves to the
-Trash every message from the `delete` senders, except starred ones and the ones whose subject
-looks like an invoice, order or appointment. It refuses to run on a partial inventory, shows a
-summary and only acts after you type `trash`. Everything it moves is logged in `mail.db`, so
+`trash` takes the final decisions: for each sender, what you wrote in the `decision` column of
+`senders.csv` (`delete`, `review`, `ai` or `keep`), otherwise the suggestion; for each message
+the AI looked at, what you wrote in `messages.csv` (`delete` or `keep`), otherwise the AI's
+answer. It moves to the Trash every message from the `delete` senders except the ones the AI
+looks at, plus the messages marked `delete` one by one; starred messages never. It refuses to run
+on a partial inventory, shows a summary and only acts after you type `trash`. Everything it moves is logged in `mail.db`, so
 `restore` (or `restore --run <id>`) can take it back out while Gmail keeps it: 30 days.
 
 `inventory` opens the browser to sign in with Google. Data is stored in `email-cleaner-data`, in
@@ -80,7 +99,8 @@ your home folder (change it with `--data`):
 | File | Contents |
 | --- | --- |
 | `senders.csv` | One row per sender. Fill in the `decision` column; it is kept across runs |
-| `mail.db` | SQLite with the headers and a short snippet of each message |
+| `messages.csv` | One row per message the AI looks at, with its answer and a `decision` column |
+| `mail.db` | SQLite with the headers, snippets, the text of the AI's messages and its answers |
 | `settings.toml` | Your protected domains and thresholds |
 | `client_secret.json` | Your Google OAuth client (see the setup above) |
 
@@ -105,11 +125,13 @@ make decisions with the full inventory.
 
 - It only talks to Google (`accounts.google.com`, `oauth2.googleapis.com`,
   `gmail.googleapis.com`) and to Ollama on your own computer.
-- It downloads headers and Gmail's short snippet: no full bodies, no attachments.
+- It downloads headers and Gmail's short snippet of every message, and the text (up to 2,000
+  characters, no attachments) only of the messages the AI looks at.
+- The AI runs in Ollama on your computer: no message is sent to any AI service.
 - Reading uses the `gmail.readonly` permission and does not mark anything as read. The only
   change it can make is adding or removing the Trash label, with `trash` and `restore`.
 - Tokens only live in memory while the program runs; nothing is saved to disk.
-- Local data is **not encrypted** and includes subjects, snippets and senders.
+- Local data is **not encrypted** and includes senders, subjects, snippets and message texts.
 - Spam and Trash are not included.
 
 ## Project layout
@@ -125,13 +147,17 @@ src/email_cleaner/
 │   ├── client.py     API requests: retries, quota, parallel fetches
 │   └── messages.py   parses API messages (untrusted content)
 ├── inventory/        stage 1
-│   ├── sync.py       downloads headers, resumable
-│   └── report.py     per-sender suggestions and CSV
-├── classifier/       stage 2 (not started): Ollama
-│   └── prompts/      classification prompts
+│   ├── sync.py       downloads headers (and the AI's message texts), resumable
+│   ├── report.py     per-sender suggestions and senders.csv
+│   └── decisions.py  final decisions (yours, else the suggestion) and the AI's messages
+├── classifier/       stage 2: local AI
+│   ├── ollama.py     client for the local Ollama server
+│   ├── classify.py   asks the model about each message, resumable
+│   ├── review.py     messages.csv
+│   └── prompts/      the prompts: edit them to tune the classification
 └── cleanup/          stage 4: the only code that changes the mailbox
     └── trash.py      trash and restore, with a log
-tests/                fake Gmail API with made-up messages
+tests/                fake Gmail API and Ollama, with made-up messages
 ```
 
 ## Development
@@ -146,4 +172,4 @@ uv run ruff check .
 use [conventional commits](https://www.conventionalcommits.org/) in English, push the branch
 and open a pull request. The hooks in `.githooks/` refuse commits and pushes to `main`.
 
-The tests use a fake Gmail API with made-up messages. Do not add real emails as test cases.
+The tests use a fake Gmail API and a fake Ollama with made-up messages. Do not add real emails as test cases.
