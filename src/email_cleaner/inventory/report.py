@@ -67,8 +67,8 @@ def cell(value: object) -> object:
     return value
 
 
-def previous_decisions(path: Path) -> dict[str, str]:
-    """Keep whatever you already wrote in the 'decision' column."""
+def previous_decisions(path: Path, key: str = "sender") -> dict[str, str]:
+    """Keep whatever you already wrote in the 'decision' column, by the key column."""
     if not path.exists():
         return {}
     raw = path.read_bytes()
@@ -81,8 +81,8 @@ def previous_decisions(path: Path) -> dict[str, str]:
         return {}
     delimiter = max(";,\t", key=lines[0].count)
     reader = csv.DictReader(lines, delimiter=delimiter)
-    return {f["sender"].lstrip("'"): f["decision"].strip()
-            for f in reader if f.get("sender") and (f.get("decision") or "").strip()}
+    return {f[key].lstrip("'"): f["decision"].strip()
+            for f in reader if f.get(key) and (f.get("decision") or "").strip()}
 
 
 def write_report(db: sqlite3.Connection, path: Path, settings: Settings) -> None:
