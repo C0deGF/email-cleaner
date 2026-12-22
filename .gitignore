@@ -1,0 +1,26 @@
+# Personal data: must never reach the repository
+*.db
+*.db-*
+*.sqlite*
+*.csv
+*.eml
+*.mbox
+settings.toml
+email-cleaner-data/
+.env*
+*.key
+client_secret*.json
+
+# Python
+__pycache__/
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Editors
+.idea/
+.vscode/
