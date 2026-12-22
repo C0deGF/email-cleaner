@@ -12,11 +12,10 @@ from pathlib import Path
 from ..database import get_meta
 from ..errors import UserError
 from ..gmail.client import COST_BATCH_MODIFY, Gmail
-from ..inventory.report import QUERY, previous_decisions, suggest
+from ..inventory.decisions import sender_decisions, temp_table
 from ..settings import Settings
 
 BATCH = 1000  # batchModify limit
-DECISIONS = {"delete", "review", "ai", "keep"}
 
 
 @dataclass(frozen=True)
@@ -28,18 +27,6 @@ class Message:
     bytes: int
 
 
-def decisions(db: sqlite3.Connection, csv_path: Path, settings: Settings) -> dict[str, str]:
-    """Final decision per sender: what you wrote in senders.csv, otherwise the suggestion."""
-    written = {s: d.lower() for s, d in previous_decisions(csv_path).items()}
-    wrong = sorted(set(written.values()) - DECISIONS)
-    if wrong:
-        raise UserError(f"Unknown values in the decision column of {csv_path.name}: "
-                        f"{', '.join(wrong)}. Use one of: {', '.join(sorted(DECISIONS))}.")
-    db.row_factory = sqlite3.Row
-    return {r["sender"]: written.get(r["sender"]) or suggest(r, settings)[0]
-            for r in db.execute(QUERY)}
-
-
 def plan(db: sqlite3.Connection, csv_path: Path, settings: Settings) -> list[Message]:
     """Every message from a "delete" sender, except starred ones and the ones whose
     subject looks like an invoice, order or appointment (those go to the AI)."""
@@ -47,13 +34,11 @@ def plan(db: sqlite3.Connection, csv_path: Path, settings: Settings) -> list[Mes
         raise UserError("The inventory is partial or out of date. Run the inventory again "
                         "without --limit first: without your older sent mail, some of your "
                         "contacts could be deleted.")
-    chosen = [s for s, d in decisions(db, csv_path, settings).items() if d == "delete"]
-    db.execute("CREATE TEMP TABLE IF NOT EXISTS chosen (sender TEXT PRIMARY KEY)")
-    db.execute("DELETE FROM chosen")
-    db.executemany("INSERT INTO chosen VALUES (?)", ((s,) for s in chosen))
+    final = sender_decisions(db, csv_path, settings)
+    temp_table(db, "chosen", (s for s, d in final.items() if d == "delete"))
     rows = db.execute("""
         SELECT id, from_email, subject, date, bytes FROM messages
-        WHERE from_email IN (SELECT sender FROM chosen) AND sent=0 AND sensitive=0 AND starred=0
+        WHERE from_email IN (SELECT value FROM chosen) AND sent=0 AND sensitive=0 AND starred=0
         ORDER BY from_email, date""").fetchall()
     return [Message(*r) for r in rows]
 
