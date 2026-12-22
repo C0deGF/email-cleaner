@@ -12,10 +12,11 @@ from pathlib import Path
 from ..database import get_meta
 from ..errors import UserError
 from ..gmail.client import COST_BATCH_MODIFY, Gmail
-from ..inventory.decisions import sender_decisions, temp_table
+from ..inventory.decisions import MESSAGE_DECISIONS, ai_pool, sender_decisions, temp_table, written
 from ..settings import Settings
 
 BATCH = 1000  # batchModify limit
+COLUMNS = "id, from_email, subject, date, bytes"
 
 
 @dataclass(frozen=True)
@@ -25,30 +26,49 @@ class Message:
     subject: str
     date: str | None
     bytes: int
+    by_ai: bool = False  # chosen one by one in messages.csv, not for its sender
 
 
-def plan(db: sqlite3.Connection, csv_path: Path, settings: Settings) -> list[Message]:
-    """Every message from a "delete" sender, except starred ones and the ones whose
-    subject looks like an invoice, order or appointment (those go to the AI)."""
+def plan(db: sqlite3.Connection, senders_csv: Path, messages_csv: Path,
+         settings: Settings) -> list[Message]:
+    """What goes to the Trash, never including starred messages:
+
+    - every message of a "delete" sender, except the ones whose subject looks like an
+      invoice, order or appointment (those are the AI's);
+    - every message the AI looks at whose decision in messages.csv, otherwise the AI's
+      answer, is "delete".
+    """
     if get_meta(db, "complete") != "1":
         raise UserError("The inventory is partial or out of date. Run the inventory again "
                         "without --limit first: without your older sent mail, some of your "
                         "contacts could be deleted.")
-    final = sender_decisions(db, csv_path, settings)
+    final = sender_decisions(db, senders_csv, settings)
     temp_table(db, "chosen", (s for s, d in final.items() if d == "delete"))
-    rows = db.execute("""
-        SELECT id, from_email, subject, date, bytes FROM messages
+    by_sender = db.execute(f"""
+        SELECT {COLUMNS} FROM messages
         WHERE from_email IN (SELECT value FROM chosen) AND sent=0 AND sensitive=0 AND starred=0
         ORDER BY from_email, date""").fetchall()
-    return [Message(*r) for r in rows]
+
+    yours = written(messages_csv, "id", MESSAGE_DECISIONS)
+    ai = dict(db.execute("SELECT id, action FROM classifications").fetchall())
+    temp_table(db, "picked", (i for i in ai_pool(db, senders_csv, settings)
+                              if (yours.get(i) or ai.get(i)) == "delete"))
+    one_by_one = db.execute(f"""
+        SELECT {COLUMNS} FROM messages
+        WHERE id IN (SELECT value FROM picked) AND starred=0
+        ORDER BY from_email, date""").fetchall()
+    return ([Message(*r) for r in by_sender]
+            + [Message(*r, by_ai=True) for r in one_by_one])
 
 
 def show(messages: list[Message], synced_at: str | None) -> None:
     count, size = Counter(m.sender for m in messages), sum(m.bytes for m in messages)
+    by_ai = sum(m.by_ai for m in messages)
     print(f"\n{len(messages):,} messages from {len(count):,} senders ({size / 1e6:,.0f} MB) "
           f"would go to the Trash. Inventory from {synced_at or 'unknown date'}.")
-    print("Starred messages and the ones that look like invoices, orders or appointments are "
-          "left out.\n")
+    print(f"  {len(messages) - by_ai:,} from senders marked delete in senders.csv")
+    print(f"  {by_ai:,} marked delete one by one in messages.csv (by the AI or by you)")
+    print("Starred messages are always left out.\n")
     for sender, n in count.most_common(15):
         print(f"  {n:>6,}  {sender[:60]}")
     if len(count) > 15:

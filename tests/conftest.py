@@ -3,8 +3,10 @@ import sqlite3
 
 import pytest
 from fake_gmail import FakeGmail
+from fake_ollama import FakeOllama
 
 from email_cleaner import cli
+from email_cleaner.classifier.ollama import Ollama
 from email_cleaner.gmail.client import Gmail
 
 
@@ -46,6 +48,13 @@ def gmail(monkeypatch):
                      units_per_minute=10**12, wait=fake.clock.wait, clock=fake.clock)
 
     monkeypatch.setattr(cli, "connect", connect)
+    return fake
+
+
+@pytest.fixture
+def ollama(monkeypatch):
+    fake = FakeOllama()
+    monkeypatch.setattr(cli, "Ollama", lambda model: Ollama(model, transport=fake.transport()))
     return fake
 
 

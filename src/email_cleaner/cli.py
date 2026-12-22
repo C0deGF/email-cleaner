@@ -11,6 +11,9 @@ from pathlib import Path
 import httpx
 
 from . import __version__, database, settings
+from .classifier.classify import classify
+from .classifier.ollama import MODEL, Ollama
+from .classifier.review import write_messages
 from .cleanup import trash
 from .errors import UserError
 from .gmail import auth
@@ -44,11 +47,27 @@ def confirm(prompt: str, word: str) -> bool:
         return False
 
 
+def write_reports(db: sqlite3.Connection, folder: Path, preferences: settings.Settings) -> None:
+    """senders.csv first: its decisions say which messages go into messages.csv."""
+    write_report(db, folder / "senders.csv", preferences)
+    write_messages(db, folder / "messages.csv", ai_pool(db, folder / "senders.csv", preferences))
+
+
+def classify_command(db: sqlite3.Connection, folder: Path, preferences: settings.Settings,
+                     a: argparse.Namespace) -> None:
+    ollama = Ollama(a.model)
+    try:
+        ollama.check()
+        classify(db, ollama, ai_pool(db, folder / "senders.csv", preferences), a.limit)
+    finally:
+        ollama.close()
+
+
 def trash_command(db: sqlite3.Connection, folder: Path, preferences: settings.Settings,
                   a: argparse.Namespace) -> None:
-    planned = trash.plan(db, folder / "senders.csv", preferences)
+    planned = trash.plan(db, folder / "senders.csv", folder / "messages.csv", preferences)
     if not planned:
-        print("Nothing to move to the Trash: no sender is marked 'delete'.")
+        print("Nothing to move to the Trash: nothing is marked 'delete'.")
         return
     trash.show(planned, database.get_meta(db, "synced_at"))
     if a.dry_run:
@@ -63,7 +82,7 @@ def trash_command(db: sqlite3.Connection, folder: Path, preferences: settings.Se
         gmail.close()
     print(f"\nDone. Gmail deletes them for good after 30 days; until then you can undo it "
           f"with the restore command (run {run_id}).")
-    write_report(db, folder / "senders.csv", preferences)
+    write_reports(db, folder, preferences)
 
 
 def restore_command(db: sqlite3.Connection, folder: Path, a: argparse.Namespace) -> None:
@@ -89,9 +108,13 @@ def run(arguments: Sequence[str] | None = None) -> None:
     inv = commands.add_parser("inventory", parents=[common, online],
                               help="read the Gmail headers (read-only) and build the CSV")
     inv.add_argument("--limit", type=int, help="only inventory the N most recent messages")
-    commands.add_parser("report", parents=[common], help="rebuild the CSV without connecting")
+    commands.add_parser("report", parents=[common], help="rebuild the CSVs without connecting")
+    cl = commands.add_parser("classify", parents=[common],
+                             help="label the doubtful messages with the local model (Ollama)")
+    cl.add_argument("--limit", type=int, help="only classify N messages, e.g. to try it out")
+    cl.add_argument("--model", default=MODEL, help="Ollama model (default: %(default)s)")
     tr = commands.add_parser("trash", parents=[common, online],
-                             help="move the messages of 'delete' senders to the Gmail Trash")
+                             help="move what is marked 'delete' to the Gmail Trash")
     tr.add_argument("--dry-run", action="store_true", help="only show what would be moved")
     rs = commands.add_parser("restore", parents=[common, online],
                              help="take the last trash run back out of the Trash")
@@ -106,6 +129,8 @@ def run(arguments: Sequence[str] | None = None) -> None:
             return trash_command(db, folder, preferences, a)
         if a.command == "restore":
             return restore_command(db, folder, a)
+        if a.command == "classify":
+            classify_command(db, folder, preferences, a)
         if a.command == "inventory":
             gmail = connect(a.client or folder / "client_secret.json", [auth.READONLY])
             try:
@@ -113,8 +138,9 @@ def run(arguments: Sequence[str] | None = None) -> None:
                 download_bodies(db, gmail, ai_pool(db, folder / "senders.csv", preferences))
             finally:
                 gmail.close()
-        write_report(db, folder / "senders.csv", preferences)
+        write_reports(db, folder, preferences)
         print(f"\nFiles in {folder}\n  senders.csv    one row per sender, with a suggestion"
+              "\n  messages.csv   one row per message the AI looks at, with its answer"
               "\n  mail.db        SQLite with the headers"
               "\n  settings.toml  your protected domains and thresholds")
     finally:
