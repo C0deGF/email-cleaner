@@ -174,6 +174,10 @@ uv run ruff check .
 
 `main` only changes through pull requests. Create a `feature/<name>` or `fix/<name>` branch,
 use [conventional commits](https://www.conventionalcommits.org/) in English, push the branch
-and open a pull request. The hooks in `.githooks/` refuse commits and pushes to `main`.
+and open a pull request. The hooks in `.githooks/` refuse commits and pushes to `main`, and on
+GitHub a ruleset requires the pull request and its **Lint and tests** check
+([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) to pass. Dependabot opens a pull request
+each month for new versions of the actions and the Python dependencies.
 
-The tests use a fake Gmail API and a fake Ollama with made-up messages. Do not add real emails as test cases.
+The tests use a fake Gmail API and a fake Ollama with made-up messages, so CI needs no secrets.
+Do not add real emails as test cases.

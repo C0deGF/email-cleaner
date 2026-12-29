@@ -1,5 +1,7 @@
 import pytest
 
+from email_cleaner.errors import UserError
+
 
 def test_suggestions(gmail, run, read_csv):
     run("inventory")
@@ -45,3 +47,15 @@ def test_keeps_your_decisions(gmail, run, read_csv, tmp_path, encoding):
     path.write_bytes("\r\n".join(lines).encode(encoding, "replace"))
     run("report")
     assert read_csv()["news@store.example"]["decision"] == "delete"
+
+
+def test_a_csv_open_in_excel_leaves_no_temporary_file(gmail, run, tmp_path, monkeypatch):
+    run("inventory")
+
+    def locked(source, target):
+        raise PermissionError("the file is open in another program")
+
+    monkeypatch.setattr("email_cleaner.inventory.report.os.replace", locked)
+    with pytest.raises(UserError, match="Close senders.csv in Excel"):
+        run("report")
+    assert list(tmp_path.glob("*.tmp")) == []

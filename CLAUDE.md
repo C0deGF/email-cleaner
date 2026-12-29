@@ -38,7 +38,8 @@ model through Ollama, and moves what is approved to the Trash.
 - `tests/fake_gmail.py`, `tests/fake_ollama.py` — fakes (httpx.MockTransport) for the tests.
 
 ## Ollama
-- Model: `qwen3.5:9b` (fits 100% on the RTX 3070 8 GB with `num_ctx` 4096; ~2.7 s per message).
+- Model: `qwen3.5:9b` (fits 100% on the RTX 3070 8 GB with `num_ctx` 4096). Under 1 s per
+  message once loaded; the first call takes ~30 s to load it into the GPU.
   Faster fallback if needed: `qwen3.5:4b`.
 - Endpoint: `http://localhost:11434`
 - Call `/api/chat` with `think: false`, `temperature: 0` and a JSON schema in `format`.
@@ -66,6 +67,8 @@ model through Ollama, and moves what is approved to the Trash.
   no deletion.
 - The repo is public. Commit as `207593095+C0deGF@users.noreply.github.com` (set in this repo's
   git config), never a personal address, and never put personal data in commits or PRs.
+- CI (`.github/workflows/ci.yml`, check "Lint and tests") must pass before merging; the
+  ruleset requires it. Actions are pinned to commit SHAs; Dependabot updates them monthly.
 - Do not add `Co-Authored-By` or "Generated with Claude Code" to commits or PRs.
 - Conventional commits, in English (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
   PR titles follow the same format.

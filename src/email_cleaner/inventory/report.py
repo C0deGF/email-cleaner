@@ -77,6 +77,8 @@ def write_csv(path: Path, columns: list[str], rows: list[list]) -> None:
     try:
         os.replace(temporary, path)
     except PermissionError:
+        # Excel locks the files it has open; do not leave the new version lying around.
+        temporary.unlink(missing_ok=True)
         raise UserError(f"Close {path.name} in Excel and run: email-cleaner report") from None
 
 
