@@ -1,0 +1,26 @@
+# Dependabot opens a pull request when a new version is out, and CI checks it like any other.
+# The actions in the workflows are pinned to commit SHAs, so without this they never update.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # One pull request for all the actions, instead of one per action.
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+
+  # The Python dependencies in pyproject.toml and uv.lock.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      python:
+        patterns: ["*"]
+    commit-message:
+      prefix: chore
+      include: scope
