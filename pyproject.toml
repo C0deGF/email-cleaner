@@ -3,6 +3,8 @@ name = "email-cleaner"
 dynamic = ["version"]
 description = "Clean up Gmail on your own computer, with a local AI model"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.29.0",

@@ -181,3 +181,7 @@ each month for new versions of the actions and the Python dependencies.
 
 The tests use a fake Gmail API and a fake Ollama with made-up messages, so CI needs no secrets.
 Do not add real emails as test cases.
+
+## License
+
+[MIT](LICENSE): use, change and share it freely, keeping the copyright notice.
